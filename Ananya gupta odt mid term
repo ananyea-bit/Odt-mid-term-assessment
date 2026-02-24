@@ -1,0 +1,237 @@
+from machine import Pin, PWM, time_pulse_us
+from time import sleep, sleep_ms
+import random
+
+# Pin connections
+TRIG_PIN    = 4
+ECHO_PIN    = 19
+SERVO_PIN   = 13
+BUZZER_PIN  = 27
+
+# Game settings
+DETECT_DISTANCE = 15      # how close the hand needs to be
+OPEN_ANGLE      = 180
+CLOSE_ANGLE     = 0
+
+# Set up the buzzer
+buzzer = PWM(Pin(BUZZER_PIN), freq=1000)
+buzzer.duty(0)  # keep it silent at the start
+
+
+# Happy winning sound
+def beep_win():
+    buzzer.freq(1500)
+    buzzer.duty(512)
+    sleep_ms(100)
+
+    buzzer.freq(2000)
+    sleep_ms(100)
+
+    buzzer.duty(0)
+
+
+# Sad losing sound
+def beep_lose():
+    buzzer.freq(300)
+    buzzer.duty(512)
+    sleep_ms(400)
+    buzzer.duty(0)
+
+
+# Game over sound
+def beep_gameover():
+    buzzer.freq(200)
+    buzzer.duty(512)
+    sleep_ms(200)
+    buzzer.duty(0)
+
+    sleep_ms(100)
+
+    buzzer.freq(150)
+    buzzer.duty(512)
+    sleep_ms(400)
+    buzzer.duty(0)
+
+
+# Little startup tune
+def beep_start():
+    buzzer.freq(800)
+    buzzer.duty(512)
+    sleep_ms(100)
+
+    buzzer.freq(1000)
+    sleep_ms(100)
+
+    buzzer.freq(1200)
+    sleep_ms(100)
+
+    buzzer.freq(1500)
+    sleep_ms(100)
+
+    buzzer.duty(0)
+
+
+# Servo setup
+servo = PWM(Pin(SERVO_PIN), freq=50)
+
+
+# Convert an angle (0–180) into the PWM value the servo understands
+def set_angle(angle):
+    min_duty = 38
+    max_duty = 112
+    duty = int(min_duty + (angle / 180) * (max_duty - min_duty))
+    servo.duty(duty)
+
+
+# Restart the servo signal (helps reduce jitter)
+def restart_servo():
+    global servo
+    servo = PWM(Pin(SERVO_PIN), freq=50)
+
+
+# Move the servo smoothly from one angle to another
+def sweep_to(target, current, step=3, delay=12):
+    restart_servo()
+
+    if current < target:
+        for a in range(current, target + 1, step):
+            set_angle(a)
+            sleep_ms(delay)
+    else:
+        for a in range(current, target - 1, -step):
+            set_angle(a)
+            sleep_ms(delay)
+
+    sleep_ms(300)      # give it time to settle
+    servo.deinit()     # stop signal to prevent shaking
+
+    return target
+
+
+# Ultrasonic sensor setup
+trig = Pin(TRIG_PIN, Pin.OUT)
+echo = Pin(ECHO_PIN, Pin.IN)
+
+
+# Measure distance using the ultrasonic sensor
+def get_distance():
+    trig.value(0)
+    sleep_ms(2)
+
+    trig.value(1)
+    sleep_ms(1)
+
+    trig.value(0)
+
+    duration = time_pulse_us(echo, 1, 35000)
+
+    if duration < 0:
+        return 999  # no echo came back
+
+    cm = (duration / 2) / 29.1
+    return cm
+
+
+# Wait until someone waves their hand
+def wait_for_trigger():
+    print("Wave hand to continue...")
+
+    while True:
+        dist = get_distance()
+
+        if 0 < dist < DETECT_DISTANCE:
+            return
+
+        sleep_ms(100)
+
+
+# Main game logic
+def run_game():
+    score = 0
+    lives = 3
+    open_time = 3000
+    current_angle = CLOSE_ANGLE
+
+    # Start with gate closed
+    restart_servo()
+    set_angle(CLOSE_ANGLE)
+    sleep_ms(700)
+    servo.deinit()
+
+    print("==========================")
+    print("  SPEED GATE CHALLENGE")
+    print("==========================")
+    print("Wave hand to start!")
+
+    wait_for_trigger()
+    beep_start()
+    sleep_ms(500)
+
+    while lives > 0:
+
+        print("")
+        print("Score:", score, " Lives:", lives)
+        print("Window:", open_time, "ms")
+
+        wait_ms = random.randint(1000, 3000)
+        print("Get ready...")
+        sleep_ms(wait_ms)
+
+        # If player cheats by keeping hand there
+        dist = get_distance()
+        if 0 < dist < DETECT_DISTANCE:
+            print("Too early! Life lost!")
+            beep_lose()
+            lives -= 1
+            sleep_ms(800)
+            continue
+
+        print("GO NOW!")
+        current_angle = sweep_to(OPEN_ANGLE, current_angle)
+
+        hand_passed = False
+        timer = 0
+
+        while timer < open_time:
+            dist = get_distance()
+
+            if 0 < dist < DETECT_DISTANCE:
+                hand_passed = True
+                break
+
+            sleep_ms(50)
+            timer += 50
+
+        current_angle = sweep_to(CLOSE_ANGLE, current_angle)
+
+        if hand_passed:
+            score += 1
+            print("NICE! Score:", score)
+            beep_win()
+
+            if score % 3 == 0 and open_time > 800:
+                open_time -= 200
+                print("FASTER! New window:", open_time, "ms")
+        else:
+            lives -= 1
+            print("TOO SLOW! Lives left:", lives)
+            beep_lose()
+
+        sleep_ms(600)
+
+    print("")
+    print("==========================")
+    print("      GAME OVER!")
+    print("  Final Score:", score)
+    print("==========================")
+
+    beep_gameover()
+    sleep_ms(2000)
+
+
+# Keep the game running forever
+while True:
+    run_game()
+    print("Wave hand to play again!")
+    wait_for_trigger()
+    sleep_ms(1000)
